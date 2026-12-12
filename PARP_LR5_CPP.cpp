@@ -1,44 +1,33 @@
 #define NOMINMAX
 
 #include <iostream>
-#include <iomanip>
 #include <vector>
 #include <string>
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
+#include <format>
+#include <omp.h>
 #include <windows.h>
 
 using namespace std;
 
 const int KEY_LEN = 15;
 const int LINE_LEN = 64;
-const int BLOCK_SIZE = 200000;
-const int CHUNK = 1000;
+const int BLOCK_SIZE = 200000;  // keys of find.txt in memory at the same time
+const int CHUNK = 1000;         // keys that a thread takes at once
 const int REPEAT_COUNT = 5;
+const int KEYS_COUNT = 500000;  // keys in keys.txt
+const int FIND_COUNT = 500000;  // keys in find.txt
 
 
 
-// "Параллелизм150903_u.pdf", p. 58
-template <class Function>
-double GetMinTime(Function&& f, int Count = REPEAT_COUNT) {
-    double Min = 1.0e9;
-
-    for (int i = 0; i < Count; i++) {
-        auto Start = chrono::steady_clock::now();
-        f();
-        auto Finish = chrono::steady_clock::now();
-        double Dif = chrono::duration<double>(Finish - Start).count();
-
-        if (Min > Dif) {
-            Min = Dif;
-        }
-    }
-
-    return Min;
+// Common -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+double GetTimeMs() {
+    return omp_get_wtime() * 1000;
 }
 
 void CutLine(char* Line) {
@@ -51,39 +40,31 @@ void CutLine(char* Line) {
 }
 
 // https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/fopen-s-wfopen-s
-bool CompareFiles(const char* Name1, const char* Name2) {
-    FILE* File1 = NULL;
-    fopen_s(&File1, Name1, "rb");
+FILE* OpenFile(const char* Name, const char* Mode) {
+    FILE* File = NULL;
+    fopen_s(&File, Name, Mode);
 
-    FILE* File2 = NULL;
-    fopen_s(&File2, Name2, "rb");
-
-    if (File1 == NULL || File2 == NULL) {
-        if (File1 != NULL) {
-            fclose(File1);
-        }
-        if (File2 != NULL) {
-            fclose(File2);
-        }
-
-        return false;
+    if (File == NULL) {
+        cerr << "cannot open file " << Name << endl;
+        exit(1);
     }
 
+    return File;
+}
+
+bool CompareFiles(const char* Name1, const char* Name2) {
+    FILE* File1 = OpenFile(Name1, "rb");
+    FILE* File2 = OpenFile(Name2, "rb");
     const size_t BUFFER_SIZE = 1 << 16;
     vector<char> Buffer1(BUFFER_SIZE), Buffer2(BUFFER_SIZE);
-    bool Same = true;
+    size_t Count1, Count2;
+    bool Same;
 
-    while (Same) {
-        size_t Count1 = fread(Buffer1.data(), 1, BUFFER_SIZE, File1);
-        size_t Count2 = fread(Buffer2.data(), 1, BUFFER_SIZE, File2);
-
-        if (Count1 != Count2 || memcmp(Buffer1.data(), Buffer2.data(), Count1) != 0) {
-            Same = false;
-        }
-        if (Count1 == 0) {
-            break;
-        }
-    }
+    do {
+        Count1 = fread(Buffer1.data(), 1, BUFFER_SIZE, File1);
+        Count2 = fread(Buffer2.data(), 1, BUFFER_SIZE, File2);
+        Same = Count1 == Count2 && memcmp(Buffer1.data(), Buffer2.data(), Count1) == 0;
+    } while (Same && Count1 > 0);
 
     fclose(File1);
     fclose(File2);
@@ -122,8 +103,7 @@ void GenerateKeysFile(const char* Name, int n, vector<string>& Keys) {
     sort(Keys.begin(), Keys.end());
     Keys.erase(unique(Keys.begin(), Keys.end()), Keys.end());
 
-    FILE* File = NULL;
-    fopen_s(&File, Name, "w");
+    FILE* File = OpenFile(Name, "w");
     fprintf(File, "%d\n", (int)Keys.size());
 
     for (size_t i = 0; i < Keys.size(); i++) {
@@ -134,8 +114,7 @@ void GenerateKeysFile(const char* Name, int n, vector<string>& Keys) {
 }
 
 void GenerateSearchFile(const char* Name, int m, const vector<string>& Keys) {
-    FILE* File = NULL;
-    fopen_s(&File, Name, "w");
+    FILE* File = OpenFile(Name, "w");
 
     for (int i = 0; i < m; i++) {
         if (rand() % 2 == 0) {
@@ -148,69 +127,23 @@ void GenerateSearchFile(const char* Name, int m, const vector<string>& Keys) {
     fclose(File);
 }
 
-// "Лр-5.pdf", p. 3-4
-void WriteExampleFiles() {
-    const char* Keys[10] = {
-        "123456789012345", "AABBCCDDEEFFGGH", "MMNNNNNNNNNNNNN", "MMNNNNNNNNNNNNO",
-        "NNNNNNNNNN12345", "NNNNNNNNNN12346", "This is a key22", "aabbCCDDEEFFGGh",
-        "mMNNNNNNNNNNNNN", "not the lastkey" };
-    const char* Find[5] = {
-        "MMNNNNNNNNNNNNN", "NOT the lastkey", "mMNNNNNNNNNNNNN",
-        "AABBCCDDEEFFGGH", "AABBCCDDEEFFGG0" };
-
-    FILE* File = NULL;
-    fopen_s(&File, "example_keys.txt", "w");
-    fprintf(File, "10\n");
-
-    for (int i = 0; i < 10; i++) {
-        fprintf(File, "%s\n", Keys[i]);
-    }
-    fclose(File);
-
-    fopen_s(&File, "example_find.txt", "w");
-
-    for (int i = 0; i < 5; i++) {
-        fprintf(File, "%s\n", Find[i]);
-    }
-
-    fclose(File);
-}
-
-void TestTask1(int n, int m) {
-    vector<string> Keys;
-    double TimeKeys = GetMinTime([&] { GenerateKeysFile("keys.txt", n, Keys); }, 1);
-    double TimeFind = GetMinTime([&] { GenerateSearchFile("find.txt", m, Keys); }, 1);
-    WriteExampleFiles();
-
-    cout << "keys.txt:  " << Keys.size() << " keys,    time = " << TimeKeys * 1000 << " ms\n";
-    cout << "find.txt:  " << m << " keys,    time = " << TimeFind * 1000 << " ms\n";
-    cout << "example_keys.txt, example_find.txt - data from the task\n";
-}
-
 
 
 // Task 2 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-bool LoadKeys(const char* Name, vector<string>& Keys) {
-    FILE* File = NULL;
-    fopen_s(&File, Name, "r");
-
-    if (File == NULL) {
-        return false;
-    }
-
+vector<string> LoadKeys(const char* Name) {
+    FILE* File = OpenFile(Name, "r");
     char Line[LINE_LEN];
     fgets(Line, LINE_LEN, File);
-    int n = atoi(Line);
+    vector<string> Keys(atoi(Line));
 
-    Keys.resize(n);
-    for (int i = 0; i < n; i++) {
+    for (string& Key : Keys) {
         fgets(Line, LINE_LEN, File);
         CutLine(Line);
-        Keys[i] = Line;
+        Key = Line;
     }
     fclose(File);
 
-    return true;
+    return Keys;
 }
 
 int ReadBlock(FILE* File, vector<string>& Block) {
@@ -265,262 +198,328 @@ int BinarySearch(const vector<string>& Keys, const string& Key) {
     return -1;
 }
 
-double SearchTime = 0;
-
-int SearchSequential(const vector<string>& Keys, const char* FindName, const char* OutName) {
-    FILE* FileIn = NULL;
-    fopen_s(&FileIn, FindName, "r");
-    FILE* FileOut = NULL;
-    fopen_s(&FileOut, OutName, "w");
-    vector<string> Block(BLOCK_SIZE);
-    vector<int> Res(BLOCK_SIZE);
-    int Found = 0;
-    SearchTime = 0;
-
+// One block of find.txt: the index of Block[i] in Keys (or -1) is written to Res[i]
+struct SearchData {
+    const vector<string>& Keys;
+    const vector<string>& Block;
+    int* Res;
     int Count;
-    while ((Count = ReadBlock(FileIn, Block)) > 0) {
-        auto Start = chrono::steady_clock::now();
-        for (int i = 0; i < Count; i++) {
-            Res[i] = BinarySearch(Keys, Block[i]);
+};
 
-            if (Res[i] >= 0) {
-                Found++;
-            }
+// Searches keys [Begin, End) of the block, returns how many are found
+int SearchRange(const SearchData& Data, int Begin, int End) {
+    int Found = 0;
+
+    for (int i = Begin; i < End; i++) {
+        Data.Res[i] = BinarySearch(Data.Keys, Data.Block[i]);
+        if (Data.Res[i] >= 0) {
+            Found++;
         }
-        auto Finish = chrono::steady_clock::now();
-        SearchTime += chrono::duration<double>(Finish - Start).count();
-
-        WriteBlock(FileOut, Block, Res.data(), Count);
     }
-    fclose(FileIn);
-    fclose(FileOut);
 
     return Found;
 }
 
-void TestTask2(const vector<string>& Keys, double& TimeSeq, double& TimeSeqSearch) {
-    vector<string> ExampleKeys;
-    LoadKeys("example_keys.txt", ExampleKeys);
-    SearchSequential(ExampleKeys, "example_find.txt", "example_result.txt");
+// The part of the block that a thread takes at once
+int SearchChunk(const SearchData& Data, int Begin) {
+    return SearchRange(Data, Begin, min(Begin + CHUNK, Data.Count));
+}
 
-    FILE* File = NULL;
-    fopen_s(&File, "example_result.txt", "r");
-    char Line[LINE_LEN * 2];
-    cout << "example_result.txt:\n";
+// All versions have this type: they search one block and return how many keys are found
+typedef int (*SearchFunction)(const SearchData& Data, int Threads);
 
-    while (fgets(Line, sizeof(Line), File)) {
-        cout << "   " << Line;
-    }
-    fclose(File);
-
-    int Found = 0;
-    TimeSeqSearch = 1.0e9;
-    TimeSeq = GetMinTime([&] {
-        Found = SearchSequential(Keys, "find.txt", "result_seq.txt");
-        if (TimeSeqSearch > SearchTime) {
-            TimeSeqSearch = SearchTime;
-        }
-        });
-
-    cout << "\nsequential:  found = " << Found
-        << "   total = " << TimeSeq * 1000 << " ms"
-        << "   search = " << TimeSeqSearch * 1000 << " ms\n";
+int SearchSequential(const SearchData& Data, int) {
+    return SearchRange(Data, 0, Data.Count);
 }
 
 
 
 // Task 3 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-struct ThreadData {
-    const vector<string>* Keys;
-    const vector<string>* Block;
-    int* Res;
-    int Count;
-};
-
 volatile LONG NextIndex = 0;
 volatile LONG FoundCount = 0;
 CRITICAL_SECTION CriticalSection;
 
 // "Параллелизм150903_u.pdf", p. 150, 279
 // https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-interlockedexchangeadd
-DWORD WINAPI SearchThreadInterlocked(LPVOID Param) {
-    ThreadData* Data = (ThreadData*)Param;
+DWORD WINAPI ThreadInterlocked(LPVOID Param) {
+    const SearchData& Data = *(const SearchData*)Param;
     int LocalFound = 0;
+
     while (true) {
         int Begin = InterlockedExchangeAdd(&NextIndex, CHUNK);
-        if (Begin >= Data->Count) {
+
+        if (Begin >= Data.Count) {
             break;
         }
-        int End = min(Begin + CHUNK, Data->Count);
-
-        for (int i = Begin; i < End; i++) {
-            Data->Res[i] = BinarySearch(*Data->Keys, (*Data->Block)[i]);
-            if (Data->Res[i] >= 0) {
-                LocalFound++;
-            }
-        }
+        LocalFound += SearchChunk(Data, Begin);
     }
     InterlockedExchangeAdd(&FoundCount, LocalFound);
+
     return 0;
 }
 
 // "Параллелизм150903_u.pdf", p. 150, 279, 291
 // https://learn.microsoft.com/en-us/windows/win32/sync/using-critical-section-objects
-DWORD WINAPI SearchThreadCritical(LPVOID Param) {
-    ThreadData* Data = (ThreadData*)Param;
+DWORD WINAPI ThreadCriticalSection(LPVOID Param) {
+    const SearchData& Data = *(const SearchData*)Param;
+    int LocalFound = 0;
+
     while (true) {
         EnterCriticalSection(&CriticalSection);
         int Begin = NextIndex;
         NextIndex += CHUNK;
         LeaveCriticalSection(&CriticalSection);
 
-        if (Begin >= Data->Count) {
+        if (Begin >= Data.Count) {
             break;
         }
-        int End = min(Begin + CHUNK, Data->Count);
-
-        int LocalFound = 0;
-        for (int i = Begin; i < End; i++) {
-            Data->Res[i] = BinarySearch(*Data->Keys, (*Data->Block)[i]);
-
-            if (Data->Res[i] >= 0) {
-                LocalFound++;
-            }
-        }
-
-        EnterCriticalSection(&CriticalSection);
-        FoundCount += LocalFound;
-        LeaveCriticalSection(&CriticalSection);
+        LocalFound += SearchChunk(Data, Begin);
     }
+
+    EnterCriticalSection(&CriticalSection);
+    FoundCount += LocalFound;
+    LeaveCriticalSection(&CriticalSection);
 
     return 0;
 }
 
 // "Параллелизм150903_u.pdf", p. 151, 247-249
-int SearchWinThreads(const vector<string>& Keys, const char* FindName, const char* OutName,
-    int Threads, LPTHREAD_START_ROUTINE ThreadFun) {
+int RunWinThreads(const SearchData& Data, int Threads, LPTHREAD_START_ROUTINE ThreadFun) {
+    vector<HANDLE> hThread(Threads - 1);
+    NextIndex = 0;
+    FoundCount = 0;
 
-    FILE* FileIn = NULL;
-    fopen_s(&FileIn, FindName, "r");
-    FILE* FileOut = NULL;
-    fopen_s(&FileOut, OutName, "w");
+    for (HANDLE& Handle : hThread) {
+        Handle = CreateThread(0, 0, ThreadFun, (LPVOID)&Data, 0, 0);
+    }
+    ThreadFun((LPVOID)&Data);
+
+    if (!hThread.empty()) {
+        WaitForMultipleObjects((DWORD)hThread.size(), hThread.data(), true, INFINITE);
+    }
+    for (HANDLE Handle : hThread) {
+        CloseHandle(Handle);
+    }
+
+    return FoundCount;
+}
+
+int SearchInterlocked(const SearchData& Data, int Threads) {
+    return RunWinThreads(Data, Threads, ThreadInterlocked);
+}
+
+int SearchCriticalSection(const SearchData& Data, int Threads) {
+    return RunWinThreads(Data, Threads, ThreadCriticalSection);
+}
+
+
+
+// Task 4 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+// Between the blocks idle OpenMP threads keep spinning for some time and slow down ReadBlock and WriteBlock,
+// so the total time is worse than with CreateThread. The environment variable OMP_WAIT_POLICY=passive,
+// set before the program starts, turns this off
+
+// Threads take chunks by themselves, the common counters are protected by critical
+// https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-directives#critical
+int SearchOmpCritical(const SearchData& Data, int Threads) {
+    int Next = 0;
+    int Found = 0;
+
+#pragma omp parallel num_threads(Threads)
+    {
+        int LocalFound = 0;
+
+        while (true) {
+            int Begin;
+#pragma omp critical(NextChunk)
+            {
+                Begin = Next;
+                Next += CHUNK;
+            }
+
+            if (Begin >= Data.Count) {
+                break;
+            }
+            LocalFound += SearchChunk(Data, Begin);
+        }
+
+#pragma omp critical(AddFound)
+        Found += LocalFound;
+    }
+
+    return Found;
+}
+
+// Chunks are given by schedule(dynamic), the common counter is protected by atomic
+// https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-directives#atomic
+// https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-clauses#schedule
+int SearchOmpAtomic(const SearchData& Data, int Threads) {
+    int Found = 0;
+
+#pragma omp parallel num_threads(Threads)
+    {
+        int LocalFound = 0;
+
+#pragma omp for schedule(dynamic) nowait
+        for (int Begin = 0; Begin < Data.Count; Begin += CHUNK) {
+            LocalFound += SearchChunk(Data, Begin);
+        }
+
+#pragma omp atomic
+        Found += LocalFound;
+    }
+
+    return Found;
+}
+
+
+
+// Measurements -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+struct Version {
+    const char* Name;
+    SearchFunction Search;
+};
+
+const Version SEQUENTIAL = { "Sequential", SearchSequential };
+const Version PARALLEL[] = {
+    { "Interlocked", SearchInterlocked },
+    { "CriticalSection", SearchCriticalSection },
+    { "OpenMP critical", SearchOmpCritical },
+    { "OpenMP atomic", SearchOmpAtomic } };
+
+struct Measurement {
+    int Found;
+    double Total;   // read + search + write, ms
+    double Search;  // search only, ms
+};
+
+// Reads FindName by blocks, searches every block and writes the answers to OutName
+Measurement SearchFile(const vector<string>& Keys, const char* FindName, const char* OutName,
+    SearchFunction Search, int Threads) {
+
+    Measurement Result = {};
+    double Start = GetTimeMs();
+    FILE* FileIn = OpenFile(FindName, "r");
+    FILE* FileOut = OpenFile(OutName, "w");
     vector<string> Block(BLOCK_SIZE);
     vector<int> Res(BLOCK_SIZE);
-    vector<HANDLE> hThread(Threads);
-    FoundCount = 0;
-    SearchTime = 0;
 
     int Count;
     while ((Count = ReadBlock(FileIn, Block)) > 0) {
-        auto Start = chrono::steady_clock::now();
-        ThreadData Data = { &Keys, &Block, Res.data(), Count };
-        NextIndex = 0;
-
-        for (int i = 0; i < Threads - 1; i++) {
-            hThread[i] = CreateThread(0, 0, ThreadFun, &Data, 0, 0);
-        }
-        ThreadFun(&Data);
-
-        if (Threads > 1) {
-            WaitForMultipleObjects(Threads - 1, hThread.data(), true, INFINITE);
-        }
-
-        for (int i = 0; i < Threads - 1; i++) {
-            CloseHandle(hThread[i]);
-        }
-        auto Finish = chrono::steady_clock::now();
-        SearchTime += chrono::duration<double>(Finish - Start).count();
+        double SearchStart = GetTimeMs();
+        Result.Found += Search({ Keys, Block, Res.data(), Count }, Threads);
+        Result.Search += GetTimeMs() - SearchStart;
 
         WriteBlock(FileOut, Block, Res.data(), Count);
     }
 
     fclose(FileIn);
     fclose(FileOut);
+    Result.Total = GetTimeMs() - Start;
 
-    return FoundCount;
+    return Result;
 }
 
-// "Параллелизм150903_u.pdf", p. 46-47
-void PrintParallel(const char* Name, int Threads, int Found, double Time, double TimeSearch,
-    double TimeSeq, double TimeSeqSearch, bool Same) {
+// Minimum time of several runs: "Параллелизм150903_u.pdf", p. 58
+Measurement Measure(const vector<string>& Keys, const char* OutName, SearchFunction Search, int Threads) {
+    Measurement Best = SearchFile(Keys, "find.txt", OutName, Search, Threads);
 
-    double Sp = TimeSeq / Time;
-    double SpSearch = TimeSeqSearch / TimeSearch;
-    cout << Name << " p = " << Threads
-        << "   found = " << Found
-        << "   total = " << Time * 1000 << " ms"
-        << "   search = " << TimeSearch * 1000 << " ms"
-        << "   Sp = " << Sp
-        << "   Sp(search) = " << SpSearch
-        << "   Ep(search) = " << SpSearch / Threads
-        << "   " << (Same ? "OK" : "MISMATCH") << endl;
+    for (int i = 1; i < REPEAT_COUNT; i++) {
+        Measurement Current = SearchFile(Keys, "find.txt", OutName, Search, Threads);
+        Best.Total = min(Best.Total, Current.Total);
+        Best.Search = min(Best.Search, Current.Search);
+    }
+
+    return Best;
 }
 
-void TestTask3(const vector<string>& Keys, double TimeSeq, double TimeSeqSearch) {
-    // "Параллелизм150903_u.pdf", p. 159
-    // https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsysteminfo
+// "Параллелизм150903_u.pdf", p. 159
+// https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsysteminfo
+int GetCores() {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    int Cores = (int)si.dwNumberOfProcessors;
-    cout << "number of processors: " << Cores << "\n\n";
 
-    vector<int> ThreadsList;
-    for (int Threads = 1; Threads < Cores; Threads *= 2) {
-        ThreadsList.push_back(Threads);
-    }
-    ThreadsList.push_back(Cores);
-
-    InitializeCriticalSection(&CriticalSection);
-
-    const char* Names[2] = { "Interlocked:     ", "CriticalSection: " };
-    LPTHREAD_START_ROUTINE Functions[2] = { SearchThreadInterlocked, SearchThreadCritical };
-
-    for (int v = 0; v < 2; v++) {
-        for (size_t k = 0; k < ThreadsList.size(); k++) {
-            int Threads = ThreadsList[k];
-            int Found = 0;
-            double TimeSearch = 1.0e9;
-            double Time = GetMinTime([&] {
-                Found = SearchWinThreads(Keys, "find.txt", "result_win.txt", Threads, Functions[v]);
-                if (TimeSearch > SearchTime) {
-                    TimeSearch = SearchTime;
-                }
-                });
-
-            bool Same = CompareFiles("result_seq.txt", "result_win.txt");
-            PrintParallel(Names[v], Threads, Found, Time, TimeSearch, TimeSeq, TimeSeqSearch, Same);
-        }
-        cout << endl;
-    }
-
-    DeleteCriticalSection(&CriticalSection);
+    return (int)si.dwNumberOfProcessors;
 }
 
 
+
+// Output -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+void PrintTitle(const string& Title) {
+    cout << "\n\n=== " << Title << " " << string(90 - Title.size(), '=') << "\n\n";
+}
+
+void PrintHeader() {
+    cout << format("{:<17}|{:>11}{:>10} |{:>12}{:>10} | {}\n",
+        "Version", "Total, ms", "Speedup", "Search, ms", "Speedup", "Check");
+    cout << string(75, '-') << "\n";
+}
+
+// Speedup: "Параллелизм150903_u.pdf", p. 46-47
+void PrintRow(const char* Name, const Measurement& Seq, const Measurement& M, bool Same) {
+    cout << format("{:<17}|{:>11.1f}{:>9.2f}x |{:>12.1f}{:>9.2f}x | {}\n", Name,
+        M.Total, Seq.Total / M.Total, M.Search, Seq.Search / M.Search, Same ? "OK" : "MISMATCH") << flush;
+}
+
+
+
+// Tests -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+void WriteText(const char* Name, const char* Text) {
+    FILE* File = OpenFile(Name, "w");
+    fputs(Text, File);
+    fclose(File);
+}
+
+// "Лр-5.pdf", p. 3-4
+void TestExample() {
+    WriteText("example_keys.txt",
+        "10\n"
+        "123456789012345\nAABBCCDDEEFFGGH\nMMNNNNNNNNNNNNN\nMMNNNNNNNNNNNNO\nNNNNNNNNNN12345\n"
+        "NNNNNNNNNN12346\nThis is a key22\naabbCCDDEEFFGGh\nmMNNNNNNNNNNNNN\nnot the lastkey\n");
+    WriteText("example_find.txt",
+        "MMNNNNNNNNNNNNN\nNOT the lastkey\nmMNNNNNNNNNNNNN\nAABBCCDDEEFFGGH\nAABBCCDDEEFFGG0\n");
+
+    SearchFile(LoadKeys("example_keys.txt"), "example_find.txt", "example_result.txt", SearchSequential, 1);
+
+    PrintTitle("Example from the task (example_result.txt)");
+    FILE* File = OpenFile("example_result.txt", "r");
+    char Line[LINE_LEN * 2];
+    while (fgets(Line, sizeof(Line), File)) {
+        cout << Line;
+    }
+    fclose(File);
+}
+
+void TestVersions() {
+    vector<string> Keys;
+    GenerateKeysFile("keys.txt", KEYS_COUNT, Keys);
+    GenerateSearchFile("find.txt", FIND_COUNT, Keys);
+    Keys = LoadKeys("keys.txt");
+
+    Measurement Seq = Measure(Keys, "result_seq.txt", SEQUENTIAL.Search, 1);
+
+    double FindMb = filesystem::file_size("find.txt") / (1024.0 * 1024.0);
+    PrintTitle(format("{} keys in keys.txt, {} keys in find.txt ({:.1f} MB), {} found",
+        Keys.size(), FIND_COUNT, FindMb, Seq.Found));
+    PrintHeader();
+    PrintRow(SEQUENTIAL.Name, Seq, Seq, true);
+
+    for (const Version& V : PARALLEL) {
+        Measurement M = Measure(Keys, "result_par.txt", V.Search, GetCores());
+        bool Same = M.Found == Seq.Found && CompareFiles("result_seq.txt", "result_par.txt");
+        PrintRow(V.Name, Seq, M, Same);
+    }
+}
 
 int main()
 {
     srand((unsigned int)time(NULL));
-    cout << fixed << setprecision(4);
-    const char* separator = "-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=";
+    InitializeCriticalSection(&CriticalSection);
 
-    const int n = 1000000;
-    const int m = 2000000;
+    TestExample();
+    TestVersions();
 
-    cout << "Task 1 " << separator << endl;
-    TestTask1(n, m);
-
-    vector<string> Keys;
-    double TimeLoad = GetMinTime([&] { LoadKeys("keys.txt", Keys); }, 1);
-    cout << "load keys.txt: " << TimeLoad * 1000 << " ms\n";
-
-    double TimeSeq = 0, TimeSeqSearch = 0;
-    cout << "\nTask 2 " << separator << endl;
-    TestTask2(Keys, TimeSeq, TimeSeqSearch);
-
-    cout << "\nTask 3 " << separator << endl;
-    TestTask3(Keys, TimeSeq, TimeSeqSearch);
-
+    DeleteCriticalSection(&CriticalSection);
     cout << endl;
     system("pause");
 
