@@ -20,8 +20,8 @@ const int LINE_LEN = 64;
 const int BLOCK_SIZE = 200000;  // keys of find.txt in memory at the same time
 const int CHUNK = 1000;         // keys that a thread takes at once
 const int REPEAT_COUNT = 5;
-const int KEYS_COUNT = 500000;  // keys in keys.txt
-const int FIND_COUNT = 500000;  // keys in find.txt
+const int KEYS_COUNT = 500000;
+const int FIND_COUNT = 500000;
 
 
 
@@ -206,7 +206,6 @@ struct SearchData {
     int Count;
 };
 
-// Searches keys [Begin, End) of the block, returns how many are found
 int SearchRange(const SearchData& Data, int Begin, int End) {
     int Found = 0;
 
@@ -220,12 +219,10 @@ int SearchRange(const SearchData& Data, int Begin, int End) {
     return Found;
 }
 
-// The part of the block that a thread takes at once
 int SearchChunk(const SearchData& Data, int Begin) {
     return SearchRange(Data, Begin, min(Begin + CHUNK, Data.Count));
 }
 
-// All versions have this type: they search one block and return how many keys are found
 typedef int (*SearchFunction)(const SearchData& Data, int Threads);
 
 int SearchSequential(const SearchData& Data, int) {
@@ -319,7 +316,6 @@ int SearchCriticalSection(const SearchData& Data, int Threads) {
 // so the total time is worse than with CreateThread. The environment variable OMP_WAIT_POLICY=passive,
 // set before the program starts, turns this off
 
-// Threads take chunks by themselves, the common counters are protected by critical
 // https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-directives#critical
 int SearchOmpCritical(const SearchData& Data, int Threads) {
     int Next = 0;
@@ -350,7 +346,6 @@ int SearchOmpCritical(const SearchData& Data, int Threads) {
     return Found;
 }
 
-// Chunks are given by schedule(dynamic), the common counter is protected by atomic
 // https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-directives#atomic
 // https://learn.microsoft.com/en-us/cpp/parallel/openmp/reference/openmp-clauses#schedule
 int SearchOmpAtomic(const SearchData& Data, int Threads) {
@@ -393,7 +388,6 @@ struct Measurement {
     double Search;  // search only, ms
 };
 
-// Reads FindName by blocks, searches every block and writes the answers to OutName
 Measurement SearchFile(const vector<string>& Keys, const char* FindName, const char* OutName,
     SearchFunction Search, int Threads) {
 
@@ -420,7 +414,7 @@ Measurement SearchFile(const vector<string>& Keys, const char* FindName, const c
     return Result;
 }
 
-// Minimum time of several runs: "Параллелизм150903_u.pdf", p. 58
+// "Параллелизм150903_u.pdf", p. 58
 Measurement Measure(const vector<string>& Keys, const char* OutName, SearchFunction Search, int Threads) {
     Measurement Best = SearchFile(Keys, "find.txt", OutName, Search, Threads);
 
@@ -455,7 +449,7 @@ void PrintHeader() {
     cout << string(75, '-') << "\n";
 }
 
-// Speedup: "Параллелизм150903_u.pdf", p. 46-47
+// "Параллелизм150903_u.pdf", p. 46-47
 void PrintRow(const char* Name, const Measurement& Seq, const Measurement& M, bool Same) {
     cout << format("{:<17}|{:>11.1f}{:>9.2f}x |{:>12.1f}{:>9.2f}x | {}\n", Name,
         M.Total, Seq.Total / M.Total, M.Search, Seq.Search / M.Search, Same ? "OK" : "MISMATCH") << flush;
