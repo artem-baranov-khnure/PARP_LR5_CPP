@@ -383,6 +383,7 @@ const Version PARALLEL[] = {
     { "OpenMP atomic", SearchOmpAtomic } };
 
 struct Measurement {
+    int Threads;
     int Found;
     double Total;   // read + search + write, ms
     double Search;  // search only, ms
@@ -392,6 +393,7 @@ Measurement SearchFile(const vector<string>& Keys, const char* FindName, const c
     SearchFunction Search, int Threads) {
 
     Measurement Result = {};
+    Result.Threads = Threads;
     double Start = GetTimeMs();
     FILE* FileIn = OpenFile(FindName, "r");
     FILE* FileOut = OpenFile(OutName, "w");
@@ -444,15 +446,28 @@ void PrintTitle(const string& Title) {
 }
 
 void PrintHeader() {
-    cout << format("{:<17}|{:>11}{:>10} |{:>12}{:>10} | {}\n",
-        "Version", "Total, ms", "Speedup", "Search, ms", "Speedup", "Check");
-    cout << string(75, '-') << "\n";
+    string Columns = format("{:>9}{:>9}{:>12}{:>10}", "Time, ms", "Speedup", "Efficiency", "Cost, ms");
+
+    cout << "Logical processors: " << GetCores() << "\n\n";
+    cout << format("{:<17}|{:>8} |{:^40} |{:^40} |\n", "", "", "Total (read + search + write)", "Search only");
+    cout << format("{:<17}|{:>8} |{} |{} | Check\n", "Version", "Threads", Columns, Columns);
+    cout << string(118, '-') << "\n";
 }
 
 // "Параллелизм150903_u.pdf", p. 46-47
+string FormatIndicators(double SeqTime, double Time, int Threads) {
+    double Speedup = SeqTime / Time;
+    double Efficiency = Speedup / Threads;
+    double Cost = Threads * Time;
+
+    return format("{:>9.1f}{:>8.2f}x{:>11.1f}%{:>10.1f}", Time, Speedup, Efficiency * 100, Cost);
+}
+
 void PrintRow(const char* Name, const Measurement& Seq, const Measurement& M, bool Same) {
-    cout << format("{:<17}|{:>11.1f}{:>9.2f}x |{:>12.1f}{:>9.2f}x | {}\n", Name,
-        M.Total, Seq.Total / M.Total, M.Search, Seq.Search / M.Search, Same ? "OK" : "MISMATCH") << flush;
+    cout << format("{:<17}|{:>8} |{} |{} | {}\n", Name, M.Threads,
+        FormatIndicators(Seq.Total, M.Total, M.Threads),
+        FormatIndicators(Seq.Search, M.Search, M.Threads),
+        Same ? "OK" : "MISMATCH") << flush;
 }
 
 
