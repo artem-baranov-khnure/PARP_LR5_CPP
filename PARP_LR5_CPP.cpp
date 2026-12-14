@@ -74,7 +74,7 @@ bool CompareFiles(const char* Name1, const char* Name2) {
 
 
 
-// Task 1 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+// File generation -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 const char ALPHABET[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const int ALPHABET_LEN = sizeof(ALPHABET) - 1;
 
@@ -129,7 +129,7 @@ void GenerateSearchFile(const char* Name, int m, const vector<string>& Keys) {
 
 
 
-// Task 2 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+// Sequential search -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 vector<string> LoadKeys(const char* Name) {
     FILE* File = OpenFile(Name, "r");
     char Line[LINE_LEN];
@@ -231,9 +231,9 @@ int SearchSequential(const SearchData& Data, int) {
 
 
 
-// Task 3 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
-volatile LONG NextIndex = 0;
-volatile LONG FoundCount = 0;
+// Windows threads -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+LONG NextIndex = 0;
+LONG FoundCount = 0;
 CRITICAL_SECTION CriticalSection;
 
 // "Параллелизм150903_u.pdf", p. 150, 279
@@ -311,7 +311,7 @@ int SearchCriticalSection(const SearchData& Data, int Threads) {
 
 
 
-// Task 4 -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+// OpenMP -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 // Between the blocks idle OpenMP threads keep spinning for some time and slow down ReadBlock and WriteBlock,
 // so the total time is worse than with CreateThread. The environment variable OMP_WAIT_POLICY=passive,
 // set before the program starts, turns this off
