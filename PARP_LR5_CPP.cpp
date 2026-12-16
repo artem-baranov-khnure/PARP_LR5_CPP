@@ -17,15 +17,15 @@ using namespace std;
 
 const int KEY_LEN = 15;
 const int LINE_LEN = 64;
-const int BLOCK_SIZE = 200000;  // keys of find.txt in memory at the same time
-const int CHUNK = 1000;         // keys that a thread takes at once
+const int BLOCK_SIZE = 200000;
+const int CHUNK = 1000;
 const int REPEAT_COUNT = 5;
 const int KEYS_COUNT = 500000;
 const int FIND_COUNT = 500000;
 
 
 
-// Common -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 double GetTimeMs() {
     return omp_get_wtime() * 1000;
 }
@@ -74,7 +74,7 @@ bool CompareFiles(const char* Name1, const char* Name2) {
 
 
 
-// File generation -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 const char ALPHABET[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const int ALPHABET_LEN = sizeof(ALPHABET) - 1;
 
@@ -129,7 +129,7 @@ void GenerateSearchFile(const char* Name, int m, const vector<string>& Keys) {
 
 
 
-// Sequential search -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 vector<string> LoadKeys(const char* Name) {
     FILE* File = OpenFile(Name, "r");
     char Line[LINE_LEN];
@@ -198,7 +198,7 @@ int BinarySearch(const vector<string>& Keys, const string& Key) {
     return -1;
 }
 
-// One block of find.txt: the index of Block[i] in Keys (or -1) is written to Res[i]
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 struct SearchData {
     const vector<string>& Keys;
     const vector<string>& Block;
@@ -231,7 +231,7 @@ int SearchSequential(const SearchData& Data, int) {
 
 
 
-// Windows threads -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 LONG NextIndex = 0;
 LONG FoundCount = 0;
 CRITICAL_SECTION CriticalSection;
@@ -369,7 +369,7 @@ int SearchOmpAtomic(const SearchData& Data, int Threads) {
 
 
 
-// Measurements -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 struct Version {
     const char* Name;
     SearchFunction Search;
@@ -385,8 +385,8 @@ const Version PARALLEL[] = {
 struct Measurement {
     int Threads;
     int Found;
-    double Total;   // read + search + write, ms
-    double Search;  // search only, ms
+    double Total;
+    double Search;
 };
 
 Measurement SearchFile(const vector<string>& Keys, const char* FindName, const char* OutName,
@@ -440,7 +440,7 @@ int GetCores() {
 
 
 
-// Output -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 void PrintTitle(const string& Title) {
     cout << "\n\n=== " << Title << " " << string(90 - Title.size(), '=') << "\n\n";
 }
@@ -472,7 +472,7 @@ void PrintRow(const char* Name, const Measurement& Seq, const Measurement& M, bo
 
 
 
-// Tests -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 void WriteText(const char* Name, const char* Text) {
     FILE* File = OpenFile(Name, "w");
     fputs(Text, File);
